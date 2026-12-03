@@ -32,11 +32,14 @@
   [:map
    [:state [:enum :ready :playing :game-over]]
    [:random some?]
-   [:rows [:int {:min 9}]]
-   [:cols [:int {:min 9}]]
+   [:rows [:int {:min 1}]]
+   [:cols [:int {:min 1}]]
    [:mine-number [:int {:min 1}]]
    [:board [:vector [:vector Cell]]]
    [:events [:vector Event]]])
+
+(def ^:private around-vec [[-1 -1] [-1 0] [-1 1] [0 1]
+                           [1 1] [1 0] [1 -1] [0 -1]])
 
 (defn- emit-event [game event]
   (update game :events conj event))
@@ -46,26 +49,22 @@
 (defn find-events [game event-type]
   (seq (filterv #(= (:type %) event-type) (:events game))))
 
-(def ^:private around-vec [[-1 -1] [-1 0] [-1 1] [0 1] [1 1] [1 0] [1 -1] [0 -1]])
-
 (defn- board->string [board]
-  (->> (map (fn [xs]
-              (->> (map (fn [{:keys [type state] :as cell}]
-                          (str "("
-                                 (case type
-                                   :number (:number cell)
-                                   :empty " "
-                                   :mine "*")
-                                 (case state
-                                   :unknown "?"
-                                   :flagged "F"
-                                   :exploded "E"
-                                   :revealed " ")
-                                 ")"))
-                        xs)
-                   (str/join "")))
-            board)
-       (str/join "\n")))
+  (let [cell->str
+        (fn [{:keys [type state] :as cell}]
+          (str "("
+                 (case type
+                   :number (:number cell)
+                   :empty " "
+                   :mine "*")
+                 (case state
+                   :unknown "?"
+                   :flagged "F"
+                   :exploded "E"
+                   :revealed " ")
+                 ")"))]
+    (->> (map #(->> (map cell->str %) (str/join " ")) board)
+         (str/join "\n"))))
 
 (defn ->string [{:keys [board]}]
   (board->string board))
@@ -84,13 +83,14 @@
                           mine-pos (loop [i (mod rn (* rows cols))]
                                      (let [pos [(quot i cols) (mod i cols)]]
                                        (if (or (= pos safe-pos)
-                                               (cell-is? board pos :mine)
-                                               (>= (inc i) (* rows cols)))
+                                               (cell-is? board pos :mine))
                                          (recur (inc i))
                                          pos)))]
-                      (assoc game
-                             :random random
-                             :board (assoc-in board mine-pos {:type :mine :state :unknown}))))
+                      (if (valid-pos? game mine-pos)
+                        (assoc game
+                               :random random
+                               :board (assoc-in board mine-pos {:type :mine :state :unknown}))
+                        game)))
                   game
                   (range mine-number)))
         count-around-mines
@@ -129,7 +129,7 @@
       game
       (change-cell game pos s-new))))
 
-(defn all-mine-pos [{:keys [rows cols board]}]
+(defn- all-mine-pos [{:keys [rows cols board]}]
   (->> (for [r (range rows) c (range cols)] [r c])
        (filterv #(cell-is? board % :mine))))
 
@@ -138,34 +138,45 @@
                 (update game :board update-in mine-pos assoc :state :revealed))
               game
               (all-mine-pos game))
-      (assoc :state :game-over)
       (change-cell mine-pos :exploded)
+      (assoc :state :game-over)
       (emit-event {:type :game-over :cause :lose})))
 
 (defn- expand-safe-zone [{:keys [board] :as game} orig-pos]
-  (->> (map #(mapv + % orig-pos) around-vec)
-       (filter #(valid-pos? game %))
-       (reduce
-         (fn [game pos]
-           (let [cell (get-in board pos)]
-             (if (and (= (:type cell) :empty)
-                      (= (:state cell) :unknown))
-               (-> (change-cell game pos :revealed)
-                   (expand-safe-zone pos))
-               game)))
-         game)))
+  (if (cell-is? board orig-pos :empty)
+    (->> (map #(mapv + % orig-pos) around-vec)
+         (filter #(valid-pos? game %))
+         (reduce
+           (fn [game pos]
+             (let [cell (get-in board pos)]
+               (if (and (not= (:type cell) :mine)
+                        (= (:state cell) :unknown))
+                 (-> (change-cell game pos :revealed)
+                     (expand-safe-zone pos))
+                 game)))
+           game))
+    game))
 
 (defn- try-reveal [{:keys [board] :as game} pos]
   (let [cell (get-in board pos)]
-    (cond
-      (= (:state cell) :flagged) (try-flag game pos)
-      (not= (:state cell) :unknown) game
-      :else
+    (if (not= (:state cell) :unknown)
+      game
       (case (:type cell)
-        :empty (expand-safe-zone game pos)
+        :empty (-> (change-cell game pos :revealed)
+                   (expand-safe-zone pos))
         :number (change-cell game pos :revealed)
         :mine (explode game pos)
         game))))
+
+(defn- check-win [{:keys [board mine-number] :as game}]
+  (let [flag-mine-cnt (->> (mapcat identity board)
+                           (filter (fn [{:keys [type state]}]
+                                     (and (= type :mine) (= state :flagged))))
+                           (count))]
+    (if (= flag-mine-cnt mine-number)
+      (-> (assoc game :state :game-over)
+          (emit-event {:type :game-over :cause :lose}))
+      game)))
 
 (defn make
   {:malli/schema [:=> [:cat :int :int :int some?] Game]}
@@ -184,7 +195,9 @@
   [game {act-type :type act-pos :pos}]
   (if (not= (:state game) :game-over)
     (case act-type
-      :flag (-> (clear-events game) (try-flag act-pos))
+      :flag (-> (clear-events game)
+                (try-flag act-pos)
+                (check-win))
       :reveal (-> (cond-> game
                     (= (:state game) :ready) (-> (assoc :state :playing)
                                                  (init-board act-pos)))
