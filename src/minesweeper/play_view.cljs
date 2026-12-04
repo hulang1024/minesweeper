@@ -14,8 +14,11 @@
    "button" {:padding "2px 4px" :min-width "4rem"}})
 
 (defstyles board-class []
-  {:border 0
-   :border-collapse "collapse"})
+  {:margin-top "1rem"
+   :border 0
+   :border-collapse "collapse"
+   :word-break "keep-all"
+   :white-space "nowrap"})
 
 (defstyles cell-class [sprite-name]
   {:width "var(--cell-size)"
@@ -125,8 +128,8 @@
       [:option {:value :3} "高级"]
       [:option {:value :custom} "自定义"]]
      [:div {:style {:display (if (= level :custom) "block" "none")}}
-      (custom-item app "宽度" :rows)
-      (custom-item app "高度" :cols)
+      (custom-item app "宽度" :cols)
+      (custom-item app "高度" :rows)
       (custom-item app "雷数" :mine-number)
       [:button {:on-click
                 (fn [_]

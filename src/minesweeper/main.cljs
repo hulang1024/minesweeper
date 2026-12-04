@@ -15,12 +15,13 @@
             :justify-content "center"
             :align-items "center"
             :overflow "hidden"
-            :background "#faf8ef"
+            :background "#fafafa"
             :font-family "Helvetica Neue,Arial,sans-serif"
             :color "#111111"}
      "#app" {:width "100%"
              :height "100%"
              :display "flex"
+             :overflow "auto"
              :justify-content "center"
              :align-items "center"}}))
 
