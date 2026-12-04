@@ -54,7 +54,7 @@
                          :custom (let [{:keys [rows cols mine-number]} custom]
                                    [rows cols mine-number])}
                         level)
-        seed (or 10000 (random/random-seed))]
+        seed (random/random-seed)]
     (tap> "new game!")
     (swap! app assoc :game (game/make rows cols mn seed))))
 

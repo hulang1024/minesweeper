@@ -175,7 +175,7 @@
                            (count))]
     (if (= flag-mine-cnt mine-number)
       (-> (assoc game :state :game-over)
-          (emit-event {:type :game-over :cause :lose}))
+          (emit-event {:type :game-over :cause :win}))
       game)))
 
 (defn make
