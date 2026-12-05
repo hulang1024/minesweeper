@@ -25,24 +25,27 @@
              :justify-content "center"
              :align-items "center"}}))
 
-(defn- load-assets []
-  (let [images ["Tile1.png" "Tile2.png" "Tile3.png" "Tile4.png"
-                "Tile5.png" "Tile6.png" "Tile7.png" "Tile8.png"
-                "TileEmpty.png" "TileUnknown.png" "TileMine.png"
-                "TileFlag.png" "TileExploded.png"]]
+(defn- preload-assets []
+  (let [images ["number1.png" "number2.png" "number3.png" "number4.png"
+                "number5.png" "number6.png" "number7.png" "number8.png"
+                "empty.png" "unknown.png" "mine.png" "flag.png" "exploded.png"
+                "face_win.png" "face_lose.png" "face_pressed.png" "face_unpressed.png" 
+                "digit/bg.png" "digit/d0.png" "digit/d1.png" "digit/d2.png" 
+                "digit/d3.png" "digit/d4.png" "digit/d5.png" "digit/d6.png"
+                "digit/d7.png" "digit/d8.png" "digit/d9.png"]]
     (doseq [path images
             :let [img (js/Image.)]]
-      (set! (.-src img) (str "./assets/" path)))))
+      (set! (.-src img) (str "assets/" path)))))
 
 (defn ^:async init []
   (when ^boolean goog/DEBUG
     (add-tap println))
   (load-global-styles)
-  (load-assets)
-  (play-view/mount))
+  (preload-assets)
+  (play-view/mount!))
 
 (defn ^:async ^:dev/after-load reload []
   (tap> "reload")
   (css/remove-styles!)
   (load-global-styles)
-  (play-view/mount))
+  (play-view/mount!))

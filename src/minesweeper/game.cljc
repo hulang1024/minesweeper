@@ -1,6 +1,5 @@
 (ns minesweeper.game
-  (:require [clojure.string :as str]
-            [minesweeper.random :as random]))
+  (:require [minesweeper.random :as random]))
 
 (def Pos [:tuple :int :int])
 
@@ -9,7 +8,8 @@
    [:type [:enum :flag :reveal]]
    [:pos Pos]])
 
-(def CellState [:enum :unknown :flagged :revealed :exploded])
+(def CellState
+  [:enum :unknown :flagged :revealed :exploded])
 
 (def Cell
   [:map
@@ -38,9 +38,6 @@
    [:board [:vector [:vector Cell]]]
    [:events [:vector Event]]])
 
-(def ^:private around-vec [[-1 -1] [-1 0] [-1 1] [0 1]
-                           [1 1] [1 0] [1 -1] [0 -1]])
-
 (defn- emit-event [game event]
   (update game :events conj event))
 
@@ -49,31 +46,35 @@
 (defn find-events [game event-type]
   (seq (filterv #(= (:type %) event-type) (:events game))))
 
-(defn- board->string [board]
-  (let [cell->str
-        (fn [{:keys [type state] :as cell}]
-          (str "("
-                 (case type
-                   :number (:number cell)
-                   :empty " "
-                   :mine "*")
-                 (case state
-                   :unknown "?"
-                   :flagged "F"
-                   :exploded "E"
-                   :revealed " ")
-                 ")"))]
-    (->> (map #(->> (map cell->str %) (str/join " ")) board)
-         (str/join "\n"))))
-
-(defn ->string [{:keys [board]}]
-  (board->string board))
-
 (defn- valid-pos? [{:keys [rows cols]} [r c]]
   (and (<= 0 r (dec rows)) (<= 0 c (dec cols))))
 
-(defn- cell-is? [board [r c] type]
-  (= (:type (get-in board [r c])) type))
+(defn cell-is? [board [r c] type & [state]]
+  (let [cell (get-in board [r c])]
+   (and (= (:type (get-in board [r c])) type)
+        (or (not state) (= (:state cell) state)))))
+
+(defn around-pos [game pos]
+  (->> [[-1 -1] [-1 0] [-1 1] [0 1]
+        [1 1] [1 0] [1 -1] [0 -1]]
+       (map #(mapv + % pos))
+       (filterv #(valid-pos? game %))))
+
+(defn- all-pos [{:keys [rows cols]}]
+  (for [r (range rows) c (range cols)] [r c]))
+
+(defn- count-cell [{:keys [board] :as game} pred]
+  (reduce (fn [acc pos]
+            (+ acc (if (pred (get-in board pos)) 1 0)))
+          0
+          (all-pos game)))
+
+(defn count-unflagged [game]
+  (count-cell game #(= (:state %) :flagged)))
+
+(defn- game-over [game cause]
+  (-> (assoc game :state :game-over)
+      (emit-event {:type :game-over :cause cause})))
 
 (defn- init-board [{:keys [rows cols mine-number] :as game} safe-pos]
   (let [gen-mines
@@ -95,11 +96,10 @@
                   (range mine-number)))
         count-around-mines
         (fn [board center]
-          (->> (map #(mapv + % center) around-vec)
-               (filter #(valid-pos? game %))
-               (reduce (fn [acc pos]
-                         (+ acc (if (cell-is? board pos :mine) 1 0)))
-                       0)))
+          (reduce (fn [acc pos]
+                    (+ acc (if (cell-is? board pos :mine) 1 0)))
+                  0
+                  (around-pos game center)))
         gen-numbers
         (fn [{:keys [board] :as game}]
           (assoc game :board
@@ -111,7 +111,7 @@
                                  board
                                  (assoc-in board pos {:type :number :number cnt :state :unknown})))))
                          board
-                         (for [r (range rows) c (range cols)] [r c]))))]
+                         (all-pos game))))]
     (-> (gen-mines game)
         (gen-numbers))))
 
@@ -129,31 +129,24 @@
       game
       (change-cell game pos s-new))))
 
-(defn- all-mine-pos [{:keys [rows cols board]}]
-  (->> (for [r (range rows) c (range cols)] [r c])
-       (filterv #(cell-is? board % :mine))))
-
-(defn- explode [game mine-pos]
-  (-> (reduce (fn [game mine-pos]
-                (update game :board update-in mine-pos assoc :state :revealed))
-              game
-              (all-mine-pos game))
+(defn- explode [{:keys [board] :as game} mine-pos]
+  (-> (->> (all-pos game)
+           (filterv #(cell-is? board % :mine))
+           (reduce (fn [game mine-pos]
+                     (update game :board update-in mine-pos assoc :state :revealed))
+                   game))
       (change-cell mine-pos :exploded)
-      (assoc :state :game-over)
-      (emit-event {:type :game-over :cause :lose})))
+      (game-over :lose)))
 
 (defn- expand-safe-zone [{:keys [board] :as game} orig-pos]
   (if (cell-is? board orig-pos :empty)
-    (->> (map #(mapv + % orig-pos) around-vec)
-         (filter #(valid-pos? game %))
+    (->> (around-pos game orig-pos)
+         (map #(vector % (get-in board %)))
+         (filter (fn [[_ c]] (and (not= (:type c) :mine) (= (:state c) :unknown))))
          (reduce
-           (fn [game pos]
-             (let [cell (get-in board pos)]
-               (if (and (not= (:type cell) :mine)
-                        (= (:state cell) :unknown))
-                 (-> (change-cell game pos :revealed)
-                     (expand-safe-zone pos))
-                 game)))
+           (fn [game [pos _]]
+             (-> (change-cell game pos :revealed)
+                 (expand-safe-zone pos)))
            game))
     game))
 
@@ -168,39 +161,35 @@
         :mine (explode game pos)
         game))))
 
-(defn- check-win [{:keys [board mine-number] :as game}]
-  (let [flag-mine-cnt (->> (mapcat identity board)
-                           (filter (fn [{:keys [type state]}]
-                                     (and (= type :mine) (= state :flagged))))
-                           (count))]
-    (if (= flag-mine-cnt mine-number)
-      (-> (assoc game :state :game-over)
-          (emit-event {:type :game-over :cause :win}))
+(defn- check-win [{:keys [mine-number] :as game}]
+  (let [flagged-mine-cnt (count-cell game
+                                     #(and (= (:type %) :mine) (= (:state %) :flagged)))]
+    (if (= flagged-mine-cnt mine-number)
+      (game-over game :win)
       game)))
 
 (defn make
   {:malli/schema [:=> [:cat :int :int :int some?] Game]}
-  [board-rows board-cols mine-number seed]
-  (-> {:state :ready
-       :random (random/make-random seed)
-       :rows board-rows
-       :cols board-cols
-       :mine-number mine-number
-       :board (vec (repeat board-rows
-                           (vec (repeat board-cols {:type :empty :state :unknown}))))
-       :events []}))
+  [rows cols mine-number seed]
+  {:state :ready
+   :random (random/make-random seed)
+   :rows rows
+   :cols cols
+   :mine-number mine-number
+   :board (vec (repeat rows (vec (repeat cols {:type :empty :state :unknown}))))
+   :events []})
 
 (defn handle
   {:malli/schema [:=> [:cat Game Action] Game]}
-  [game {act-type :type act-pos :pos}]
+  [game action]
   (if (not= (:state game) :game-over)
-    (case act-type
+    (case (:type action)
       :flag (-> (clear-events game)
-                (try-flag act-pos)
+                (try-flag (:pos action))
                 (check-win))
-      :reveal (-> (cond-> game
-                    (= (:state game) :ready) (-> (assoc :state :playing)
-                                                 (init-board act-pos)))
-                  (clear-events)
-                  (try-reveal act-pos)))
+      :reveal (-> (clear-events game)
+                  (cond-> (= (:state game) :ready)
+                    (-> (assoc :state :playing)
+                        (init-board (:pos action))))
+                  (try-reveal (:pos action))))
     game))
