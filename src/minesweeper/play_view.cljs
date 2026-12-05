@@ -19,7 +19,8 @@
    :align-items "center"})
 
 (defstyles playfield-class []
-  {:margin-top "1rem"
+  {:margin "1rem auto"
+   :width "max-content"
    :background "#c0c0c0"
    :padding "0.2rem 1rem 1rem"
    :border "1px solid #bbb"})
